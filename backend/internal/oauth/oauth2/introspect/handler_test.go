@@ -4,6 +4,7 @@
 package introspect
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/thunder-id/thunderid/internal/oauth/oauth2/clientauth"
 	"github.com/thunder-id/thunderid/internal/oauth/oauth2/constants"
 
 	"github.com/stretchr/testify/assert"
@@ -117,7 +119,7 @@ func (s *TokenIntrospectionHandlerTestSuite) TestHandleIntrospect_IntrospectionE
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
 	// Setup the mock to return an error
-	s.introspectionServiceMock.On("IntrospectToken", mock.Anything, "valid-token", "").
+	s.introspectionServiceMock.On("IntrospectToken", mock.Anything, "valid-token", "", "").
 		Return(nil, errors.New("introspection error"))
 
 	rr := httptest.NewRecorder()
@@ -151,7 +153,7 @@ func (s *TokenIntrospectionHandlerTestSuite) TestHandleIntrospect_Success_Active
 		Iss:       "https://example.com",
 		Jti:       "token-id-123",
 	}
-	s.introspectionServiceMock.On("IntrospectToken", mock.Anything, "valid-token", "access_token").
+	s.introspectionServiceMock.On("IntrospectToken", mock.Anything, "valid-token", "access_token", "").
 		Return(activeResponse, nil)
 
 	rr := httptest.NewRecorder()
@@ -171,7 +173,7 @@ func (s *TokenIntrospectionHandlerTestSuite) TestHandleIntrospect_IntrospectionE
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
 	// Setup the mock to return an error
-	s.introspectionServiceMock.On("IntrospectToken", mock.Anything, "valid-token", "").
+	s.introspectionServiceMock.On("IntrospectToken", mock.Anything, "valid-token", "", "").
 		Return(nil, errors.New("introspection error"))
 
 	rr := httptest.NewRecorder()
@@ -191,7 +193,7 @@ func (s *TokenIntrospectionHandlerTestSuite) TestHandleIntrospect_Success_Encode
 	activeResponse := &IntrospectResponse{
 		Active: true,
 	}
-	s.introspectionServiceMock.On("IntrospectToken", mock.Anything, "valid-token", "").Return(activeResponse, nil)
+	s.introspectionServiceMock.On("IntrospectToken", mock.Anything, "valid-token", "", "").Return(activeResponse, nil)
 
 	rr := httptest.NewRecorder()
 
@@ -210,7 +212,27 @@ func (s *TokenIntrospectionHandlerTestSuite) TestHandleIntrospect_Success_Inacti
 	inactiveResponse := &IntrospectResponse{
 		Active: false,
 	}
-	s.introspectionServiceMock.On("IntrospectToken", mock.Anything, "invalid-token", "").Return(inactiveResponse, nil)
+	s.introspectionServiceMock.On("IntrospectToken", mock.Anything, "invalid-token", "", "").Return(inactiveResponse, nil)
+
+	rr := httptest.NewRecorder()
+
+	s.handler.HandleIntrospect(rr, req)
+	assert.Equal(s.T(), http.StatusOK, rr.Code)
+	assert.Contains(s.T(), rr.Body.String(), `"active":false`)
+	s.introspectionServiceMock.AssertExpectations(s.T())
+}
+
+func (s *TokenIntrospectionHandlerTestSuite) TestHandleIntrospect_PassesAuthenticatedClientID() {
+	form := url.Values{}
+	form.Add(constants.RequestParamToken, "valid-token")
+	req := httptest.NewRequest(http.MethodPost, "/oauth2/introspect", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	ctx := context.WithValue(req.Context(), clientauth.OAuthClientKey,
+		&clientauth.OAuthClientInfo{ClientID: "client-abcd"})
+	req = req.WithContext(ctx)
+
+	s.introspectionServiceMock.On("IntrospectToken", mock.Anything, "valid-token", "", "client-abcd").
+		Return(&IntrospectResponse{Active: false}, nil)
 
 	rr := httptest.NewRecorder()
 

@@ -20,6 +20,9 @@ import (
 	"github.com/stretchr/testify/suite"
 )
 
+// testClientID is the authenticated client that owns the tokens stubbed in these tests.
+const testClientID = "client123"
+
 type TokenIntrospectionServiceTestSuite struct {
 	suite.Suite
 	tokenValidatorMock *tokenservicemock.TokenValidatorInterfaceMock
@@ -55,10 +58,11 @@ func genericTokenFor(id string) string { return tokenWithTyp(jwt.TokenTypeJWT, i
 // refreshTokenFor returns a token carrying the rt+jwt typ refresh tokens are minted with.
 func refreshTokenFor(id string) string { return tokenWithTyp(jwt.TokenTypeRefreshToken, id) }
 
-// stubAccessToken makes the token resolve as a valid access token carrying the given raw claims.
+// stubAccessToken makes the token resolve as a valid access token issued to testClientID carrying the
+// given raw claims.
 func (s *TokenIntrospectionServiceTestSuite) stubAccessToken(token string, claims map[string]interface{}) {
 	s.tokenValidatorMock.On("ValidateAccessToken", mock.Anything, token).
-		Return(&tokenservice.AccessTokenClaims{Claims: claims}, nil)
+		Return(&tokenservice.AccessTokenClaims{ClientID: testClientID, Claims: claims}, nil)
 }
 
 // stubAccessTokenError makes an at+jwt fixture fail validation. Only the access-token validator is
@@ -68,7 +72,7 @@ func (s *TokenIntrospectionServiceTestSuite) stubAccessTokenError(token string, 
 }
 
 func (s *TokenIntrospectionServiceTestSuite) TestIntrospectToken_EmptyToken() {
-	response, err := s.introspectService.IntrospectToken(context.Background(), "", "")
+	response, err := s.introspectService.IntrospectToken(context.Background(), "", "", testClientID)
 	assert.Error(s.T(), err)
 	assert.Contains(s.T(), err.Error(), "token is required")
 	assert.Nil(s.T(), response)
@@ -87,7 +91,8 @@ func (s *TokenIntrospectionServiceTestSuite) TestIntrospectToken_ValidToken_Acti
 	}
 	s.stubAccessToken(accessTokenFor("valid-token"), claims)
 
-	response, err := s.introspectService.IntrospectToken(context.Background(), accessTokenFor("valid-token"), "")
+	response, err := s.introspectService.IntrospectToken(
+		context.Background(), accessTokenFor("valid-token"), "", testClientID)
 
 	assert.NoError(s.T(), err)
 	assert.NotNil(s.T(), response)
@@ -109,7 +114,8 @@ func (s *TokenIntrospectionServiceTestSuite) TestIntrospectToken_ArrayAudience()
 	}
 	s.stubAccessToken(accessTokenFor("array-aud-token"), claims)
 
-	response, err := s.introspectService.IntrospectToken(context.Background(), accessTokenFor("array-aud-token"), "")
+	response, err := s.introspectService.IntrospectToken(
+		context.Background(), accessTokenFor("array-aud-token"), "", testClientID)
 
 	assert.NoError(s.T(), err)
 	assert.True(s.T(), response.Active)
@@ -120,7 +126,8 @@ func (s *TokenIntrospectionServiceTestSuite) TestIntrospectToken_ArrayAudience()
 func (s *TokenIntrospectionServiceTestSuite) TestIntrospectToken_MissingOptionalClaims_Active() {
 	s.stubAccessToken(accessTokenFor("sparse-token"), map[string]interface{}{})
 
-	response, err := s.introspectService.IntrospectToken(context.Background(), accessTokenFor("sparse-token"), "")
+	response, err := s.introspectService.IntrospectToken(
+		context.Background(), accessTokenFor("sparse-token"), "", testClientID)
 
 	assert.NoError(s.T(), err)
 	assert.True(s.T(), response.Active)
@@ -135,7 +142,8 @@ func (s *TokenIntrospectionServiceTestSuite) TestIntrospectToken_MissingOptional
 func (s *TokenIntrospectionServiceTestSuite) TestIntrospectToken_InvalidToken_IsInactive() {
 	s.stubAccessTokenError(accessTokenFor("invalid-token"), errors.New("token verification failed"))
 
-	response, err := s.introspectService.IntrospectToken(context.Background(), accessTokenFor("invalid-token"), "")
+	response, err := s.introspectService.IntrospectToken(
+		context.Background(), accessTokenFor("invalid-token"), "", testClientID)
 
 	assert.NoError(s.T(), err)
 	assert.NotNil(s.T(), response)
@@ -146,7 +154,8 @@ func (s *TokenIntrospectionServiceTestSuite) TestIntrospectToken_InvalidToken_Is
 func (s *TokenIntrospectionServiceTestSuite) TestIntrospectToken_RevokedToken_IsInactive() {
 	s.stubAccessTokenError(accessTokenFor("revoked-token"), revocation.ErrTokenRevoked)
 
-	response, err := s.introspectService.IntrospectToken(context.Background(), accessTokenFor("revoked-token"), "")
+	response, err := s.introspectService.IntrospectToken(
+		context.Background(), accessTokenFor("revoked-token"), "", testClientID)
 
 	assert.NoError(s.T(), err)
 	assert.NotNil(s.T(), response)
@@ -160,7 +169,8 @@ func (s *TokenIntrospectionServiceTestSuite) TestIntrospectToken_EnforcementUnav
 	s.tokenValidatorMock.On("ValidateAccessToken", mock.Anything, accessTokenFor("some-token")).
 		Return(nil, revocation.ErrEnforcementUnavailable)
 
-	response, err := s.introspectService.IntrospectToken(context.Background(), accessTokenFor("some-token"), "")
+	response, err := s.introspectService.IntrospectToken(
+		context.Background(), accessTokenFor("some-token"), "", testClientID)
 
 	assert.Error(s.T(), err)
 	assert.Nil(s.T(), response)
@@ -176,9 +186,10 @@ func (s *TokenIntrospectionServiceTestSuite) TestIntrospectToken_RefreshToken_Ac
 		"jti":              "refresh-jti",
 	}
 	s.tokenValidatorMock.On("ValidateRefreshToken", mock.Anything, genericTokenFor("refresh-token")).
-		Return(&tokenservice.RefreshTokenClaims{Claims: claims}, nil)
+		Return(&tokenservice.RefreshTokenClaims{ClientID: testClientID, Claims: claims}, nil)
 
-	response, err := s.introspectService.IntrospectToken(context.Background(), genericTokenFor("refresh-token"), "")
+	response, err := s.introspectService.IntrospectToken(
+		context.Background(), genericTokenFor("refresh-token"), "", testClientID)
 
 	assert.NoError(s.T(), err)
 	assert.True(s.T(), response.Active)
@@ -196,7 +207,7 @@ func (s *TokenIntrospectionServiceTestSuite) TestIntrospectToken_NonOAuthToken_I
 			s.tokenValidatorMock.On("ValidateRefreshToken", mock.Anything, token).
 				Return(nil, errors.New("missing or invalid 'access_token_sub' claim"))
 
-			response, err := s.introspectService.IntrospectToken(context.Background(), token, "")
+			response, err := s.introspectService.IntrospectToken(context.Background(), token, "", testClientID)
 
 			assert.NoError(s.T(), err)
 			assert.NotNil(s.T(), response)
@@ -212,7 +223,7 @@ func (s *TokenIntrospectionServiceTestSuite) TestIntrospectToken_UnsupportedToke
 		s.Run(typ, func() {
 			token := tokenWithTyp(typ, "unsupported")
 
-			response, err := s.introspectService.IntrospectToken(context.Background(), token, "")
+			response, err := s.introspectService.IntrospectToken(context.Background(), token, "", testClientID)
 
 			assert.NoError(s.T(), err)
 			assert.NotNil(s.T(), response)
@@ -228,7 +239,8 @@ func (s *TokenIntrospectionServiceTestSuite) TestIntrospectToken_EnforcementUnav
 	s.tokenValidatorMock.On("ValidateRefreshToken", mock.Anything, genericTokenFor("refresh-token")).
 		Return(nil, revocation.ErrEnforcementUnavailable)
 
-	response, err := s.introspectService.IntrospectToken(context.Background(), genericTokenFor("refresh-token"), "")
+	response, err := s.introspectService.IntrospectToken(
+		context.Background(), genericTokenFor("refresh-token"), "", testClientID)
 
 	assert.Error(s.T(), err)
 	assert.Nil(s.T(), response)
@@ -243,7 +255,8 @@ func (s *TokenIntrospectionServiceTestSuite) TestIntrospectToken_DPoPBoundToken_
 	}
 	s.stubAccessToken(accessTokenFor("dpop-token"), claims)
 
-	response, err := s.introspectService.IntrospectToken(context.Background(), accessTokenFor("dpop-token"), "")
+	response, err := s.introspectService.IntrospectToken(
+		context.Background(), accessTokenFor("dpop-token"), "", testClientID)
 
 	assert.NoError(s.T(), err)
 	assert.NotNil(s.T(), response)
@@ -263,12 +276,49 @@ func (s *TokenIntrospectionServiceTestSuite) TestIntrospectToken_RefreshToken_RT
 		"jti":              "refresh-jti",
 	}
 	s.tokenValidatorMock.On("ValidateRefreshToken", mock.Anything, refreshTokenFor("rt")).
-		Return(&tokenservice.RefreshTokenClaims{Claims: claims}, nil)
+		Return(&tokenservice.RefreshTokenClaims{ClientID: testClientID, Claims: claims}, nil)
 
-	response, err := s.introspectService.IntrospectToken(context.Background(), refreshTokenFor("rt"), "")
+	response, err := s.introspectService.IntrospectToken(context.Background(), refreshTokenFor("rt"), "", testClientID)
 
 	assert.NoError(s.T(), err)
 	assert.True(s.T(), response.Active)
 	assert.Equal(s.T(), "refresh-jti", response.Jti)
 	assert.Equal(s.T(), "openid profile", response.Scope)
+}
+
+// A valid token issued to a different client is reported inactive with no claims surfaced
+// (RFC 7662 Section 2.2), for both access and refresh tokens.
+func (s *TokenIntrospectionServiceTestSuite) TestIntrospectToken_TokenOfAnotherClient_IsInactive() {
+	accessToken := accessTokenFor("other-client-access")
+	s.tokenValidatorMock.On("ValidateAccessToken", mock.Anything, accessToken).
+		Return(&tokenservice.AccessTokenClaims{
+			ClientID: "client-abcd",
+			Claims:   map[string]any{"client_id": "client-abcd", "sub": "user123", "jti": "access-jti"},
+		}, nil)
+
+	refreshToken := refreshTokenFor("other-client-refresh")
+	s.tokenValidatorMock.On("ValidateRefreshToken", mock.Anything, refreshToken).
+		Return(&tokenservice.RefreshTokenClaims{
+			ClientID: "client-abcd",
+			Claims:   map[string]any{"sub": "client-abcd", "access_token_sub": "user123", "jti": "refresh-jti"},
+		}, nil)
+
+	for name, token := range map[string]string{"access token": accessToken, "refresh token": refreshToken} {
+		s.Run(name, func() {
+			response, err := s.introspectService.IntrospectToken(context.Background(), token, "", testClientID)
+
+			assert.NoError(s.T(), err)
+			assert.Equal(s.T(), &IntrospectResponse{Active: false}, response)
+		})
+	}
+}
+
+// A token is reported inactive when no authenticated client is available to match its owner against.
+func (s *TokenIntrospectionServiceTestSuite) TestIntrospectToken_NoAuthenticatedClient_IsInactive() {
+	s.stubAccessToken(accessTokenFor("valid-token"), map[string]any{"client_id": testClientID})
+
+	response, err := s.introspectService.IntrospectToken(context.Background(), accessTokenFor("valid-token"), "", "")
+
+	assert.NoError(s.T(), err)
+	assert.Equal(s.T(), &IntrospectResponse{Active: false}, response)
 }

@@ -302,6 +302,30 @@ func (ts *RevocationTestSuite) TestIntrospect_ReflectsRevocation() {
 		"token should be inactive after revocation")
 }
 
+// RFC 7662 Section 2.2: a client introspecting a token issued to a different client is told only that
+// the token is inactive, while the owning client still sees it as active.
+func (ts *RevocationTestSuite) TestIntrospect_OtherClientsTokenIsInactive() {
+	token := ts.getAccessToken(clientIDOwner, secretOwner)
+
+	req, err := http.NewRequest(http.MethodPost, introspectEndpoint, strings.NewReader("token="+token))
+	ts.Require().NoError(err)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.SetBasicAuth(clientIDOther, secretOther)
+
+	resp, err := ts.client.Do(req)
+	ts.Require().NoError(err)
+	defer resp.Body.Close()
+	ts.Require().Equal(http.StatusOK, resp.StatusCode)
+
+	var body map[string]any
+	ts.Require().NoError(json.NewDecoder(resp.Body).Decode(&body))
+	ts.Assert().Equal(map[string]any{"active": false}, body,
+		"a token of another client must be reported only as inactive")
+
+	ts.Assert().True(ts.introspectActive(token, clientIDOwner, secretOwner),
+		"the owning client should still see its token as active")
+}
+
 // M2 deny-list enforcement on token exchange: a self-issued subject token is accepted for exchange
 // before revocation and rejected with invalid_request afterwards.
 func (ts *RevocationTestSuite) TestTokenExchange_RejectsRevokedSubjectToken() {

@@ -19,7 +19,9 @@ import (
 
 // TokenIntrospectionServiceInterface defines the interface for OAuth 2.0 token introspection.
 type TokenIntrospectionServiceInterface interface {
-	IntrospectToken(ctx context.Context, token, tokenTypeHint string) (*IntrospectResponse, error)
+	IntrospectToken(
+		ctx context.Context, token, tokenTypeHint, authenticatedClientID string,
+	) (*IntrospectResponse, error)
 }
 
 // tokenIntrospectionService implements the TokenIntrospectionServiceInterface.
@@ -37,9 +39,10 @@ func newTokenIntrospectionService(
 }
 
 // IntrospectToken validates and introspects the token. It only returns an error if a server error occurs.
-// All other failures are treated as inactive token as defined in the RFC 7662.
+// All other failures are treated as inactive token as defined in the RFC 7662. A token issued to a client
+// other than the authenticated client is also reported inactive (RFC 7662 Section 2.2).
 func (s *tokenIntrospectionService) IntrospectToken(
-	ctx context.Context, token, tokenTypeHint string,
+	ctx context.Context, token, tokenTypeHint, authenticatedClientID string,
 ) (*IntrospectResponse, error) {
 	logger := log.GetLogger().With(log.String(log.LoggerKeyComponentName, "TokenIntrospectionService"))
 
@@ -49,7 +52,7 @@ func (s *tokenIntrospectionService) IntrospectToken(
 
 	// RFC 7662 Section 2.1 scopes introspection to access and refresh tokens, so anything else this
 	// server signs (ID tokens, flow assertions) is reported inactive.
-	payload, err := s.validateByType(ctx, token)
+	payload, tokenClientID, err := s.validateByType(ctx, token)
 	if err != nil {
 		if errors.Is(err, revocation.ErrEnforcementUnavailable) {
 			logger.Error(ctx, "Token revocation status could not be verified", log.Error(err))
@@ -61,16 +64,24 @@ func (s *tokenIntrospectionService) IntrospectToken(
 		}, nil
 	}
 
+	if tokenClientID != authenticatedClientID {
+		logger.Debug(ctx, "Introspection request for a token belonging to a different client")
+		return &IntrospectResponse{
+			Active: false,
+		}, nil
+	}
+
 	return s.prepareValidResponse(payload), nil
 }
 
-// validateByType validates the token with the validator for its typ header and returns its claims.
+// validateByType validates the token with the validator for its typ header and returns its claims
+// along with the client the token was issued to.
 func (s *tokenIntrospectionService) validateByType(
 	ctx context.Context, token string,
-) (map[string]interface{}, error) {
+) (map[string]interface{}, string, error) {
 	header, err := jwt.DecodeJWTHeader(token)
 	if err != nil {
-		return nil, fmt.Errorf("failed to decode token header: %w", err)
+		return nil, "", fmt.Errorf("failed to decode token header: %w", err)
 	}
 
 	// TokenTypeJWT covers refresh tokens minted before rt+jwt existed. ValidateRefreshToken asserts
@@ -81,17 +92,17 @@ func (s *tokenIntrospectionService) validateByType(
 	case jwt.TokenTypeAccessToken:
 		claims, validateErr := s.tokenValidator.ValidateAccessToken(ctx, token)
 		if validateErr != nil {
-			return nil, validateErr
+			return nil, "", validateErr
 		}
-		return claims.Claims, nil
+		return claims.Claims, claims.ClientID, nil
 	case jwt.TokenTypeRefreshToken, jwt.TokenTypeJWT:
 		claims, validateErr := s.tokenValidator.ValidateRefreshToken(ctx, token)
 		if validateErr != nil {
-			return nil, validateErr
+			return nil, "", validateErr
 		}
-		return claims.Claims, nil
+		return claims.Claims, claims.ClientID, nil
 	default:
-		return nil, fmt.Errorf("token type %q is not introspectable", typ)
+		return nil, "", fmt.Errorf("token type %q is not introspectable", typ)
 	}
 }
 
